@@ -131,7 +131,7 @@ class MaskDataset(Dataset):
 
 class FocalLoss(nn.Module):
     """Focal Loss (Lin et al., 2017) with gamma=2.0 + label smoothing.
-    
+
     Dynamically dampens loss for easy-to-classify pixels (high confidence)
     and amplifies gradients for hard pixels, complex boundaries, and rare
     classes like Logs and Rocks.

@@ -9,6 +9,7 @@ env/
 .env
 .venv
 
+
 # Data (Avoid committing large datasets)
 data/
 *.csv

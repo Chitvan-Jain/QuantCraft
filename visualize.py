@@ -11,6 +11,7 @@ output_folder = os.path.join(input_folder, "colorized")
 # Create output folder if it doesn't exist
 os.makedirs(output_folder, exist_ok=True)
 
+
 # Get all image files in the folder
 image_extensions = ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp']
 image_files = [f for f in Path(input_folder).iterdir() 
