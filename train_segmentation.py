@@ -131,24 +131,21 @@ class MaskDataset(Dataset):
 # ============================================================================
 
 class FocalLoss(nn.Module):
-    """Focal Loss (Lin et al., 2017) with gamma=2.0 + label smoothing.
-
-    Dynamically dampens loss for easy-to-classify pixels (high confidence)
-    and amplifies gradients for hard pixels, complex boundaries, and rare
-    classes like Logs and Rocks.
-    
-    Label smoothing (0.1) prevents overconfident predictions and improves
-    zero-shot generalization to unseen test biomes.
-    """
-    def __init__(self, gamma=2.0, label_smoothing=0.1, reduction='mean'):
+    def __init__(self, gamma=2.0, label_smoothing=0.1, reduction='mean', weight=None):
         super().__init__()
         self.gamma = gamma
         self.label_smoothing = label_smoothing
         self.reduction = reduction
+        self.weight = weight
 
     def forward(self, inputs, targets):
-        ce_loss = F.cross_entropy(inputs, targets, reduction='none',
-                                  label_smoothing=self.label_smoothing)
+        ce_loss = F.cross_entropy(
+    inputs,
+    targets,
+    reduction='none',
+    label_smoothing=self.label_smoothing,
+    weight=self.weight
+)
         pt = torch.exp(-ce_loss)
         focal_loss = ((1 - pt) ** self.gamma) * ce_loss
         if self.reduction == 'mean':
@@ -169,7 +166,8 @@ class SegmentationHeadConvNeXt(nn.Module):
 
         self.stem = nn.Sequential(
             nn.Conv2d(in_channels, 128, kernel_size=7, padding=3),
-            nn.GELU()
+            nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
         # Block 1: Depthwise-separable convolution
@@ -178,6 +176,7 @@ class SegmentationHeadConvNeXt(nn.Module):
             nn.GELU(),
             nn.Conv2d(128, 128, kernel_size=1),
             nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
         # Block 2: Additional depth for better boundary refinement
@@ -186,6 +185,7 @@ class SegmentationHeadConvNeXt(nn.Module):
             nn.GELU(),
             nn.Conv2d(128, 128, kernel_size=1),
             nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
         self.classifier = nn.Conv2d(128, out_channels, 1)
@@ -473,8 +473,8 @@ def main():
     w = int(((960 / 2) // 14) * 14)
     h = int(((540 / 2) // 14) * 14)
     lr = 3e-4        # AdamW learning rate (migration doc: 3e-4)
-    n_epochs = 20    # Extended from 10 for fuller cosine annealing curve
     weight_decay = 1e-4  # AdamW weight decay
+    n_epochs = 30    # Extended from 10 for fuller cosine annealing curve
 
     # Output directory (relative to script location)
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -509,7 +509,11 @@ def main():
     backbone_arch = backbone_archs[BACKBONE_SIZE]
     backbone_name = f"dinov2_{backbone_arch}"
 
-    backbone_model = torch.hub.load(repo_or_dir="facebookresearch/dinov2", model=backbone_name)
+    backbone_model = torch.hub.load(
+    repo_or_dir=r"D:\Code\Hackathon\dinov2",
+    model=backbone_name,
+    source='local'
+)
     backbone_model.eval()
     backbone_model.to(device)
     print("Backbone loaded successfully!")
@@ -531,16 +535,31 @@ def main():
         tokenH=h // 14
     )
     classifier = classifier.to(device)
-
+    class_weights = torch.tensor([
+        0.5,   # background
+        1.5,   # trees
+        1.8,   # lush bushes
+        1.2,   # dry grass
+        1.5,   # dry bushes
+        2.5,   # ground clutter
+        3.0,   # logs
+        3.0,   # rocks
+        1.0,   # landscape
+        0.3    # sky
+    ]).to(device)
     # Loss: Focal Loss for class-imbalance correction (gamma=2.0, label_smoothing=0.1)
-    loss_fct = FocalLoss(gamma=2.0, label_smoothing=0.1)
+    loss_fct = FocalLoss(
+    gamma=2.0,
+    label_smoothing=0.1,
+    weight=class_weights
+)
 
     # Optimizer: AdamW with decoupled weight decay for stable convergence
     optimizer = optim.AdamW(classifier.parameters(), lr=lr, weight_decay=weight_decay)
 
     # Scheduler: Cosine Annealing for smooth LR decay across training
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=n_epochs)
-
+    scaler = torch.cuda.amp.GradScaler(enabled=(device.type == 'cuda'))
     # Training history
     history = {
         'train_loss': [],
@@ -555,6 +574,8 @@ def main():
 
     # Best model tracking
     best_val_iou = 0.0
+    patience = 5
+    epochs_without_improvement = 0
     best_model_path = os.path.join(script_dir, "best_segmentation_head.pth")
 
     # Training loop
@@ -575,15 +596,25 @@ def main():
             with torch.no_grad():
                 output = backbone_model.forward_features(imgs)["x_norm_patchtokens"]
 
-            logits = classifier(output.to(device))
-            outputs = F.interpolate(logits, size=imgs.shape[2:], mode="bilinear", align_corners=False)
-
-            labels = labels.squeeze(dim=1).long()
-
-            loss = loss_fct(outputs, labels)
-            loss.backward()
-            optimizer.step()
             optimizer.zero_grad()
+
+            with torch.cuda.amp.autocast(enabled=(device.type == 'cuda')):
+                logits = classifier(output.to(device))
+
+                outputs = F.interpolate(
+                    logits,
+                    size=imgs.shape[2:],
+                    mode="bilinear",
+                    align_corners=False
+                )
+
+                labels = labels.squeeze(dim=1).long()
+
+                loss = loss_fct(outputs, labels)
+
+            scaler.scale(loss).backward()
+            scaler.step(optimizer)
+            scaler.update()
 
             train_losses.append(loss.item())
             train_pbar.set_postfix(loss=f"{loss.item():.4f}")
@@ -631,8 +662,21 @@ def main():
         # Best-mIoU checkpoint tracking
         if val_iou > best_val_iou:
             best_val_iou = val_iou
+            epochs_without_improvement = 0
+
             torch.save(classifier.state_dict(), best_model_path)
-            print(f"  ★ New best val mIoU: {val_iou:.4f} — saved to '{best_model_path}'")
+
+            print(
+                f"  ★ New best val mIoU: {val_iou:.4f} "
+                f"— saved to '{best_model_path}'"
+            )
+
+        else:
+            epochs_without_improvement += 1
+
+        if epochs_without_improvement >= patience:
+            print(f"\nEarly stopping triggered after {patience} epochs without improvement.")
+            break
 
         # Step the cosine annealing scheduler
         scheduler.step()
@@ -669,4 +713,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -141,23 +141,24 @@ class SegmentationHeadConvNeXt(nn.Module):
 
         self.stem = nn.Sequential(
             nn.Conv2d(in_channels, 128, kernel_size=7, padding=3),
-            nn.GELU()
+            nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
-        # Block 1: Depthwise-separable convolution
         self.block1 = nn.Sequential(
             nn.Conv2d(128, 128, kernel_size=7, padding=3, groups=128),
             nn.GELU(),
             nn.Conv2d(128, 128, kernel_size=1),
             nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
-        # Block 2: Additional depth for better boundary refinement
         self.block2 = nn.Sequential(
             nn.Conv2d(128, 128, kernel_size=7, padding=3, groups=128),
             nn.GELU(),
             nn.Conv2d(128, 128, kernel_size=1),
             nn.GELU(),
+            nn.Dropout2d(p=0.1)
         )
 
         self.classifier = nn.Conv2d(128, out_channels, 1)
@@ -344,8 +345,8 @@ def main():
     ])
 
     mask_transform = transforms.Compose([
-        transforms.Resize((h, w)),
-        transforms.ToTensor(),
+    transforms.Resize((h, w), interpolation=transforms.InterpolationMode.NEAREST),
+    transforms.ToTensor(),
     ])
 
     # Create dataset
@@ -367,7 +368,11 @@ def main():
     backbone_arch = backbone_archs[BACKBONE_SIZE]
     backbone_name = f"dinov2_{backbone_arch}"
 
-    backbone_model = torch.hub.load(repo_or_dir="facebookresearch/dinov2", model=backbone_name)
+    backbone_model = torch.hub.load(
+        repo_or_dir=r"D:\Code\Hackathon\dinov2",
+        model=backbone_name,
+        source='local'
+    )
     backbone_model.eval()
     backbone_model.to(device)
     print("Backbone loaded successfully!")
@@ -534,4 +539,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
