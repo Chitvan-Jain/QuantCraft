@@ -18,6 +18,7 @@ import argparse
 import time
 from tqdm import tqdm
 
+
 # Set matplotlib to non-interactive backend
 plt.switch_backend('Agg')
 
@@ -136,7 +137,7 @@ class SegmentationHeadConvNeXt(nn.Module):
     def __init__(self, in_channels, out_channels, tokenW, tokenH):
         super().__init__()
         self.H, self.W = tokenH, tokenW
-        
+
 
         self.stem = nn.Sequential(
             nn.Conv2d(in_channels, 128, kernel_size=7, padding=3),

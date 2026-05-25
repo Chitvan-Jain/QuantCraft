@@ -20,6 +20,7 @@ import random
 import torchvision
 from tqdm import tqdm
 
+
 # Set matplotlib to non-interactive backend
 plt.switch_backend('Agg')
 

@@ -3,6 +3,7 @@ import numpy as np
 import os
 from pathlib import Path
 
+
 # Input folder containing image files
 input_folder = " " 
 # Output folder for colorized images
