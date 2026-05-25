@@ -1,0 +1,37 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+env/
+.env
+.venv
+
+# Data (Avoid committing large datasets)
+data/
+*.csv
+*.parquet
+*.jsonl
+*.h5
+*.npy
+
+# Model weights and artifacts
+models/
+*.pkl
+*.pth
+*.joblib
+*.pb
+*.onnx
+*.ckpt
+
+# Notebooks and logs
+.ipynb_checkpoints
+logs/
+*.log
+
+# OS and IDE specific
+.DS_Store
+.vscode/
+.idea/
